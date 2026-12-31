@@ -9,8 +9,8 @@ assertQaDatabase();
 const root = process.cwd();
 const temporary = await mkdtemp(path.join(root, ".tmp-multiempresa-tests-"));
 try {
-  const output = path.join(temporary, "multiempresas.test.cjs");
-  await build({ entryPoints: [path.join(root, "tests/multiempresas.test.ts")], outfile: output,
+  const output = path.join(temporary, "multiempresa.test.cjs");
+  await build({ entryPoints: [path.join(root, "tests/multiempresa.test.ts")], outfile: output,
     bundle: true, platform: "node", format: "cjs", packages: "external",
     alias: { "@": path.join(root, "src"), "@/lib/workspace-context": path.join(root, "tests/workspace-context-stub.ts"), "server-only": path.join(root, "tests/server-only-stub.js") },
   });

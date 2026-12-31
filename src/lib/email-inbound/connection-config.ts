@@ -22,5 +22,5 @@ export async function getScopedEmailWebhook(connectionId: string, environment: N
   });
   if (!connection) throw new ConnectionRegistryError();
   const scope: EmailWebhookScope = { connectionId, workspaceId: entry.workspaceId, address: entry.address };
-  return { scope, environment: { RESEND_INBOUND_API_KEY: entry.apiKey, RESEND_INBOUND_WEBHOOK_SECRET: entry.webhookSecret } };
+  return { scope, environment: { NODE_ENV: environment.NODE_ENV, RESEND_INBOUND_API_KEY: entry.apiKey, RESEND_INBOUND_WEBHOOK_SECRET: entry.webhookSecret } };
 }
