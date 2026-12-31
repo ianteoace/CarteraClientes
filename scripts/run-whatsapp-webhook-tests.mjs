@@ -2,6 +2,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { build } from "esbuild";
+import { assertQaDatabase, qaChildEnvironment } from "./qa-database-guard.mjs";
+
+if (process.env.WHATSAPP_WEBHOOK_DB_QA === "1") assertQaDatabase();
 
 const projectRoot = process.cwd();
 const temporaryDirectory = await mkdtemp(path.join(projectRoot, ".tmp-whatsapp-tests-"));
@@ -24,7 +27,7 @@ try {
   const exitCode = await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [outputFile], {
       cwd: projectRoot,
-      env: process.env,
+      env: qaChildEnvironment(),
       stdio: "inherit",
     });
     child.on("error", reject);
