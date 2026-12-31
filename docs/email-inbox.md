@@ -56,8 +56,8 @@ no una prueba de entrega ni de validez de credenciales.
 
 ## QA
 
-Aplicar `add_email_inbox` en una rama Neon aislada y configurar sus dos URLs más
-`EMAIL_INBOX_QA_HOST` en un archivo local ignorado:
+Aplicar las migraciones en una base QA aislada y configurar sus dos URLs más
+`CRM_QA_DB_HOST`, `CRM_QA_DB_NAME` y, para Neon, el opt-in remoto explícito descrito en la [guía QA](qa.md), en un archivo local ignorado:
 
 ```powershell
 node --env-file=.env.email-qa scripts/run-email-inbox-tests.mjs

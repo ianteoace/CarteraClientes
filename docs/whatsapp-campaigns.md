@@ -67,9 +67,7 @@ CAMPAIGNS. Se reutilizan los permisos y group scopes actuales.
 ## Pruebas seguras
 
 El harness permanente `scripts/run-meta-campaign-tests.mjs` requiere una rama
-Neon aislada y migrada. Configurar en el proceso `DATABASE_URL`,
-`DATABASE_URL_UNPOOLED` y `META_CAMPAIGNS_QA_HOST` (hostname de esa rama), y ejecutar
-`npm run test:meta-campaigns`. Nunca apuntarlo a Production. Todos los requests
+Neon aislada y migrada. Configurar las dos URL directas y `CRM_QA_DB_HOST`, `CRM_QA_DB_NAME` según la [guía QA](qa.md) (opt-in remoto explícito si es una rama Neon), y ejecutar `npm run test:meta-campaigns`. Nunca apuntarlo a Production. Todos los requests
 Meta son interceptados y simulados; los fixtures se eliminan en `finally`.
 Las regresiones AY–BA se cubren con los runners existentes de Reply, webhooks
 (WHATSAPP_WEBHOOK_DB_QA=1), imágenes, CaseConversation e Inbox (INBOX_DB_QA=1).
