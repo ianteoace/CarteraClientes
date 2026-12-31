@@ -6,7 +6,8 @@ import { prisma } from "@/lib/prisma";
 import { requireModule } from "@/lib/workspace-module-service";
 import { WORKSPACE_MODULE } from "@/lib/workspace-modules";
 import { analyzeTemplate, CampaignTemplateError, validateMapping, type CampaignTemplateSelection, type MetaTemplate } from "@/lib/campaign-delivery";
-import { getWhatsAppConfiguration } from "@/lib/whatsapp/config";
+import { getConfiguredWhatsAppConnections, resolveWhatsAppConnection } from "@/lib/whatsapp/connection-config";
+import type { WhatsAppConfiguration } from "@/lib/whatsapp/config";
 import { WhatsAppCloudApiClient } from "@/lib/whatsapp/client";
 
 export const CAMPAIGN_CONNECTION_UNCONFIGURED = "Esta conexión todavía no tiene credenciales de envío configuradas.";
@@ -15,22 +16,18 @@ export type TemplateCatalogClient = Pick<WhatsAppCloudApiClient, "listTemplates"
 export async function getCampaignMetaConnection(workspaceId: string, connectionId: string) {
   const connection = await prisma.whatsAppConnection.findFirst({ where: { id: connectionId, workspaceId, status: "ACTIVE" } });
   if (!connection) throw new CampaignTemplateError("La conexión de WhatsApp no está disponible para esta cartera.");
-  let configuration: ReturnType<typeof getWhatsAppConfiguration>;
-  try { configuration = getWhatsAppConfiguration(); } catch { throw new CampaignTemplateError(CAMPAIGN_CONNECTION_UNCONFIGURED); }
-  if (connection.phoneNumberId !== configuration.phoneNumberId || connection.wabaId !== configuration.wabaId) throw new CampaignTemplateError(CAMPAIGN_CONNECTION_UNCONFIGURED);
+  let configuration: WhatsAppConfiguration;
+  try { configuration = resolveWhatsAppConnection(connection); } catch { throw new CampaignTemplateError(CAMPAIGN_CONNECTION_UNCONFIGURED); }
   return { connection, configuration };
 }
 
 export async function getCampaignMetaAvailability(context: AuthorizationContext) {
   await requireModule(context, WORKSPACE_MODULE.CAMPAIGNS);
   if (!hasPermission(context, WorkspacePermission.CAMPAIGN_CREATE)) requirePermission(context, WorkspacePermission.CAMPAIGN_EDIT);
-  const connections = await prisma.whatsAppConnection.findMany({ where: { workspaceId: context.workspaceId, status: "ACTIVE" }, select: { id: true, phoneNumberId: true, wabaId: true } });
-  try {
-    const config = getWhatsAppConfiguration();
-    const connection = connections.find((item) => item.phoneNumberId === config.phoneNumberId && item.wabaId === config.wabaId);
-    if (connection) return { available: true as const, connectionId: connection.id, reason: null };
-  } catch { /* No Meta credentials needed for Mock. */ }
-  return { available: false as const, connectionId: null, reason: connections.length ? CAMPAIGN_CONNECTION_UNCONFIGURED : "Esta cartera no tiene una conexión WhatsApp activa." };
+  const configured = await getConfiguredWhatsAppConnections(context.workspaceId);
+  if (configured.length) return { available: true as const, connectionId: configured[0].connection.id, reason: null };
+  const count = await prisma.whatsAppConnection.count({ where: { workspaceId: context.workspaceId, status: "ACTIVE" } });
+  return { available: false as const, connectionId: null, reason: count ? CAMPAIGN_CONNECTION_UNCONFIGURED : "Esta cartera no tiene una conexión WhatsApp activa." };
 }
 
 export async function getCampaignTemplateCatalog(context: AuthorizationContext, connectionId: string, catalog?: TemplateCatalogClient) {

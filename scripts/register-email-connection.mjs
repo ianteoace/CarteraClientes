@@ -16,7 +16,7 @@ async function main() {
     if (existing && existing.workspaceId !== workspaceId) throw new Error("La dirección ya pertenece a otra cartera.");
     return transaction.emailConnection.upsert({ where: { provider_address: { provider: "RESEND", address } },
       create: { workspaceId, provider: "RESEND", address, displayName, status: "ACTIVE" },
-      update: { displayName, status: "ACTIVE" }, select: { id: true, status: true },
+      update: { displayName, status: "ACTIVE" }, select: { id: true, workspaceId: true, status: true },
     });
   });
   console.log(JSON.stringify({ registered: true, ...connection }));

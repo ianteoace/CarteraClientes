@@ -8,6 +8,8 @@ import {
   claimRecipientForSending,
   finalizeCampaignSending,
   getCampaignPendingRecipients,
+  getRecipientDispatchBlock,
+  markRecipientNotSent,
   markRecipientAccepted,
   markRecipientFailed,
   failCampaignBeforeDispatch,
@@ -101,6 +103,13 @@ export async function processClaimedCampaign(
       continue;
     }
 
+    // Re-read consent after claiming, including for MOCK and scheduled executions.
+    const block = await getRecipientDispatchBlock(context, campaignId, recipient.id);
+    if (block) {
+      await markRecipientNotSent(context, campaignId, recipient.id, block);
+      continue;
+    }
+
     if (meta && snapshot?.whatsappConnectionId && analysis) {
       let intentId: string | null = null;
       try {
@@ -108,6 +117,12 @@ export async function processClaimedCampaign(
         const intent = await createCampaignOutboundIntent(context, campaignId, recipient.id, snapshot.whatsappConnectionId, templatePreview(analysis, parameters));
         intentId = intent.id;
         if (!intent.created) continue; // A persisted intention is never retransmitted after a crash/retry.
+        // Intent persistence takes time: re-check just before the external POST.
+        const lateBlock = await getRecipientDispatchBlock(context, campaignId, recipient.id);
+        if (lateBlock) {
+          await markRecipientNotSent(context, campaignId, recipient.id, lateBlock, intent.id);
+          continue;
+        }
         const result = await meta.sendTemplateMessage({ phone: recipient.phoneSnapshot, recipientFormat: "internal", templateName: snapshot.templateName, languageCode: snapshot.language,
           parameters, clientRequestId: intent.clientRequestId!, signal: AbortSignal.timeout(15_000) });
         await acceptCampaignOutbound(context, recipient.id, intent.id, result);

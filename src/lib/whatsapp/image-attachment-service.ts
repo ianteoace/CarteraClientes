@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { WhatsAppCloudApiClient } from "@/lib/whatsapp/client";
+import { resolveWhatsAppConnection, type WhatsAppWebhookScope } from "@/lib/whatsapp/connection-config";
 import { isWhatsAppImageMime, MAX_WHATSAPP_IMAGE_BYTES, WhatsAppMediaError } from "@/lib/whatsapp/image-media";
 import { privateImageStorage, type PrivateImageStorage } from "@/lib/whatsapp/private-image-storage";
 
@@ -14,10 +15,13 @@ type MediaReader = Pick<WhatsAppCloudApiClient, "retrieveImage">;
 const MAX_ATTEMPTS = 5;
 const TERMINAL_FAILURES = ["INVALID_MEDIA", "INVALID_MEDIA_URL", "INVALID_SIZE", "INVALID_MIME", "CHECKSUM_MISMATCH"];
 
-export async function processInboundImage(providerMessageId: string, phoneNumberId: string, dependencies: { storage?: PrivateImageStorage; media?: MediaReader } = {}) {
+export async function processInboundImage(providerMessageId: string, phoneNumberId: string, dependencies: { storage?: PrivateImageStorage; media?: MediaReader; scope?: WhatsAppWebhookScope } = {}) {
   const attachment = await prisma.whatsAppMessageAttachment.findFirst({
-    where: { kind: "IMAGE", message: { providerMessageId, phoneNumberId, direction: "INBOUND", type: "IMAGE", connection: { is: { phoneNumberId } } } },
-    select: { id: true, status: true, attempts: true, processingExpiresAt: true, failureCode: true, mimeType: true, metaMediaId: true, sha256: true, storagePath: true },
+    where: { kind: "IMAGE", message: { providerMessageId, phoneNumberId, direction: "INBOUND", type: "IMAGE",
+      ...(dependencies.scope ? { workspaceId: dependencies.scope.workspaceId, connectionId: dependencies.scope.connectionId } : {}),
+      connection: { is: { phoneNumberId, status: "ACTIVE", ...(dependencies.scope ? { workspaceId: dependencies.scope.workspaceId, wabaId: dependencies.scope.wabaId } : {}) } } } },
+    select: { id: true, status: true, attempts: true, processingExpiresAt: true, failureCode: true, mimeType: true, metaMediaId: true, sha256: true, storagePath: true,
+      message: { select: { workspaceId: true, connection: { select: { id: true, workspaceId: true, wabaId: true, phoneNumberId: true, status: true } } } } },
   });
   if (!attachment || attachment.status === "READY") return;
   if (attachment.attempts >= MAX_ATTEMPTS) {
@@ -48,7 +52,10 @@ export async function processInboundImage(providerMessageId: string, phoneNumber
     let checksum = attachment.sha256;
     if (!stored) {
       if (!attachment.metaMediaId || !isWhatsAppImageMime(attachment.mimeType)) throw new WhatsAppMediaError("INVALID_MEDIA");
-      const media = await (dependencies.media ?? new WhatsAppCloudApiClient()).retrieveImage(attachment.metaMediaId, phoneNumberId, { mimeType: attachment.mimeType, sha256: attachment.sha256 });
+      const connection = attachment.message.connection;
+      if (!connection || connection.workspaceId !== attachment.message.workspaceId) throw new Error("Media connection unavailable");
+      const reader = dependencies.media ?? new WhatsAppCloudApiClient(resolveWhatsAppConnection(connection));
+      const media = await reader.retrieveImage(attachment.metaMediaId, phoneNumberId, { mimeType: attachment.mimeType, sha256: attachment.sha256 });
       await storage.upload(attachment.storagePath, media.bytes, media.mimeType);
       stored = { sizeBytes: media.sizeBytes, mimeType: media.mimeType };
       checksum = media.sha256;

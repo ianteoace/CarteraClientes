@@ -8,8 +8,8 @@ Ambos modos usan `CampaignSendService` y el mismo Workflow programado.
 
 El catálogo se consulta solamente desde el servidor contra la WABA de una
 `WhatsAppConnection` activa del Workspace. Sus Phone Number ID y WABA ID deben
-coincidir con las credenciales Meta disponibles; nunca se toma otra conexión
-como fallback. Consultar el catálogo no envía mensajes.
+coincidir con las credenciales Meta de esa conexión; nunca se toma otra conexión
+como fallback. Ver [modo multiempresa](multiempresa.md). Consultar el catálogo no envía mensajes.
 
 Se admiten plantillas APPROVED de Marketing/Utility con BODY de texto y variables
 posicionales consecutivas, HEADER TEXT y FOOTER estáticos, y botones estáticos
@@ -22,7 +22,8 @@ transacción, se valida toda la audiencia (contactos existentes y autorizados,
 teléfonos y parámetros válidos). Se congelan nombre/ID/idioma/categoría/components,
 mapping, conexión y los valores resueltos por destinatario. Una validación
 fallida no prepara parcialmente la campaña. Los cambios posteriores del
-contacto, grupo u opt-in no alteran ese snapshot. Reprogramar tampoco lo regenera.
+contacto o grupo no alteran ese snapshot. Reprogramar tampoco lo regenera.
+El consentimiento, en cambio, no se congela: se verifica en vivo al enviar.
 
 Antes de enviar se hace una consulta de revalidación por ejecución, no por
 destinatario. Si la plantilla desapareció, cambió o dejó de estar aprobada, o
@@ -36,9 +37,22 @@ Nunca convierte `Campaign.message` en un envío TEXT. El formatter interno
 WhatsApp ya existente prepara el teléfono; no cambia `normalizePhone()` ni
 la identidad externa de una Conversation.
 
-Antes de cada POST se reclama PENDING → PROCESSING y se persiste una intención
-WhatsAppMessage OUTBOUND/TEMPLATE única por CampaignRecipient, con UUID opaco
-para correlacionar un webhook que llegue antes de la respuesta HTTP.
+Antes de enviar (inmediato o programado, MOCK o Meta), se reclama
+PENDING → PROCESSING y se consulta el contacto actual del mismo Workspace.
+Si ya no existe, pertenece a otro Workspace, revocó opt-in o cambió su número
+normalizado, se omite: FAILED con un código y motivo local de «No enviado»,
+sin enviar al proveedor ni crear una intención. Un cambio de formato del mismo
+número no bloquea; nunca se redirige una campaña preparada a un número nuevo.
+Los demás destinatarios autorizados continúan; si hay aceptados y omitidos,
+el resultado es PARTIAL, y si todos se omiten es FAILED.
+
+Para Meta se persiste una intención WhatsAppMessage OUTBOUND/TEMPLATE única por
+CampaignRecipient con UUID opaco para correlacionar webhooks tempranos. Se
+revalida otra vez el contacto justo antes del POST; si se bloquea en ese momento,
+la intención local y el destinatario quedan FAILED, sin llamar al proveedor.
+No se sostiene una transacción de base de datos durante una llamada HTTP; una
+revocación posterior a la última lectura o con un mensaje en tránsito no puede
+cancelar retroactivamente ese envío.
 El wamid y el wa_id de la respuesta se guardan sin mostrarlos en la UI.
 
 `Campaign.COMPLETED` significa dispatch completado, no 100% entregado/leído.
@@ -67,9 +81,7 @@ CAMPAIGNS. Se reutilizan los permisos y group scopes actuales.
 ## Pruebas seguras
 
 El harness permanente `scripts/run-meta-campaign-tests.mjs` requiere una rama
-Neon aislada y migrada. Configurar en el proceso `DATABASE_URL`,
-`DATABASE_URL_UNPOOLED` y `META_CAMPAIGNS_QA_HOST` (hostname de esa rama), y ejecutar
-`npm run test:meta-campaigns`. Nunca apuntarlo a Production. Todos los requests
+Neon aislada y migrada. Configurar las dos URL directas y `CRM_QA_DB_HOST`, `CRM_QA_DB_NAME` según la [guía QA](qa.md) (opt-in remoto explícito si es una rama Neon), y ejecutar `npm run test:meta-campaigns`. Nunca apuntarlo a Production. Todos los requests
 Meta son interceptados y simulados; los fixtures se eliminan en `finally`.
 Las regresiones AY–BA se cubren con los runners existentes de Reply, webhooks
 (WHATSAPP_WEBHOOK_DB_QA=1), imágenes, CaseConversation e Inbox (INBOX_DB_QA=1).

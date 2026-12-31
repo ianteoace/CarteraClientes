@@ -28,10 +28,11 @@ El registro es idempotente y rechaza una dirección que pertenezca a otro Worksp
 No habilita todas las direcciones del catch-all. Un destinatario desconocido se
 audita como no manejado, sin fallback a ninguna cartera.
 
-Las credenciales inbound son configuración técnica servidor para esta fase.
-Una futura fase SaaS deberá resolver credenciales por Workspace; las conexiones
-actuales no contienen secretos. El estado ACTIVE indica una conexión registrada,
-no una prueba de entrega ni de validez de credenciales.
+La configuración anterior corresponde al modo legado. Para operación con varias
+empresas, usar credenciales y endpoint específicos por conexión mediante
+`CRM_EMAIL_CONNECTIONS_JSON`; ver [operación multiempresa](multiempresa.md).
+El estado ACTIVE indica una conexión registrada, no una prueba de entrega ni de
+validez de credenciales. Las conexiones no contienen secretos.
 
 ## Persistencia, seguridad y lectura
 
@@ -56,8 +57,8 @@ no una prueba de entrega ni de validez de credenciales.
 
 ## QA
 
-Aplicar `add_email_inbox` en una rama Neon aislada y configurar sus dos URLs más
-`EMAIL_INBOX_QA_HOST` en un archivo local ignorado:
+Aplicar las migraciones en una base QA aislada y configurar sus dos URLs más
+`CRM_QA_DB_HOST`, `CRM_QA_DB_NAME` y, para Neon, el opt-in remoto explícito descrito en la [guía QA](qa.md), en un archivo local ignorado:
 
 ```powershell
 node --env-file=.env.email-qa scripts/run-email-inbox-tests.mjs

@@ -13,6 +13,8 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "src/app/.well-known/workflow/**",
+    // Demo standalone: browser modules are syntax-checked and tested separately.
+    "demo/public/**",
   ]),
 ]);
 

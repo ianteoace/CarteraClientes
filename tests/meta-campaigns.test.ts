@@ -8,7 +8,8 @@ import { analyzeTemplate, campaignDeliveryMode, resolveTemplateParameters, valid
 import { createManualCampaign, getCampaignDetails, markCampaignReady, updateCampaignTemplateDraft } from "@/lib/campaign-repository";
 import { getCampaignMetaAvailability, getCampaignMetaConnection, getCampaignTemplateCatalog, requireApprovedTemplate } from "@/lib/campaign-template-service";
 import { processClaimedCampaign, sendCampaign } from "@/lib/campaign-send-service";
-import { claimRecipientForSending, claimScheduledCampaignForSending } from "@/lib/campaign-send-repository";
+import { claimCampaignForSending, claimRecipientForSending, claimScheduledCampaignForSending, finalizeCampaignSending, getRecipientDispatchBlock, markRecipientNotSent } from "@/lib/campaign-send-repository";
+import { createCampaignOutboundIntent } from "@/lib/campaign-meta-send-repository";
 import { scheduleCampaign, cancelScheduledCampaign } from "@/lib/campaign-schedule-service";
 import { processWhatsAppWebhookPayload } from "@/lib/whatsapp/webhook-service";
 import { normalizePhone } from "@/lib/phone";
@@ -32,6 +33,7 @@ const templates: MetaTemplate[] = [
 ];
 type Payload = { to: string; type: string; text?: unknown; template: { name: string; language: { code: string }; components?: Array<{ type: string; parameters: Array<{ type: string; text: string }> }> }; biz_opaque_callback_data: string };
 const posts: Payload[] = [];
+let onNextPost: ((payload: Payload) => Promise<void>) | undefined;
 let gets = 0, behavior: "success" | "reject" | "reject-once" | "network" | "early-read" = "success";
 const wamidFor = (n: number) => `wamid.qa.meta-campaign.${runId}.${n}`;
 const waIdFor = (to: string) => /^54\d{10}$/.test(to) ? `549${to.slice(2)}` : to;
@@ -61,6 +63,11 @@ globalThis.fetch = async (input, init) => {
   const payload = JSON.parse(String(init?.body)) as Payload;
   assert.equal(payload.type, "template"); assert.equal(payload.text, undefined);
   posts.push(payload);
+  if (onNextPost) {
+    const callback = onNextPost;
+    onNextPost = undefined;
+    await callback(payload);
+  }
   if (behavior === "network") throw new Error("Simulated network ambiguity");
   if (behavior === "reject" || behavior === "reject-once") {
     if (behavior === "reject-once") behavior = "success";
@@ -132,7 +139,7 @@ async function run() {
     const frozen = await ready("qa_many", mapping, clients.map((client) => client.id));
     assert.equal((await storedRecipients(frozen.id)).length, 2, "No opt-in is excluded");
     assert.deepEqual((await storedRecipients(frozen.id)).find((recipient) => recipient.clientId === clients[0].id)?.templateParameters, expected); pass("R");
-    await prisma.client.update({ where: { id: clients[0].id }, data: { name: "Pedro", company: "Changed", email: "changed@example.com", optIn: false } });
+    await prisma.client.update({ where: { id: clients[0].id }, data: { name: "Pedro", company: "Changed", email: "changed@example.com" } });
     assert.deepEqual((await storedRecipients(frozen.id)).find((recipient) => recipient.clientId === clients[0].id)?.templateParameters, expected); pass("S");
     await assert.rejects(updateCampaignTemplateDraft(owner, frozen.id, selection())); pass("T");
     const conversation = await prisma.conversation.create({ data: { workspaceId: workspace.id, whatsappConnectionId: connection.id, externalParticipantId: clients[0].phone, clientId: clients[0].id, lastMessageAt: new Date(0), lastInboundAt: new Date(0) } });
@@ -254,13 +261,141 @@ async function run() {
     await sendCampaign(owner, changedTemplate.id);
     assert.equal(posts.length, beforeChanged); assert.equal((await prisma.campaign.findUniqueOrThrow({ where: { id: changedTemplate.id } })).status, "FAILED");
     buttons.buttons[0].url = "https://example.com";
+    // Consent is checked per recipient at dispatch, not frozen with the template.
+    const setOptIn = (id: string, optIn: boolean) => prisma.client.update({ where: { id }, data: { optIn } });
+    const assertOmitted = async (id: string, failureCode: string, clientId?: string) => {
+      const rows = await storedRecipients(id);
+      const row = clientId ? rows.find((candidate) => candidate.clientId === clientId) : rows[0];
+      assert.ok(row);
+      assert.equal(row.status, "FAILED");
+      assert.equal(row.failureCode, failureCode);
+      assert.ok(row.failedAt);
+      assert.match(row.errorMessage ?? "", /No enviado/);
+      assert.equal(row.sentAt, null);
+      assert.equal(row.dispatchAcceptedAt, null);
+      assert.equal(row.providerMessageId, null);
+      assert.equal(row.whatsAppMessage, null, "Blocked recipient must not create an outbound intent");
+    };
+    const optOut = await ready("qa_one", undefined, [clients[0].id, clients[1].id]);
+    await setOptIn(clients[0].id, false);
+    const optOutStart = posts.length;
+    const optOutResult = await sendCampaign(owner, optOut.id);
+    assert.deepEqual(optOutResult, { total: 2, accepted: 1, failed: 1, pending: 0 });
+    assert.equal(posts.length - optOutStart, 1);
+    assert.equal(posts.at(-1)?.to, `54${clients[1].phone.slice(3)}`);
+    await assertOmitted(optOut.id, "CONSENT_REVOKED", clients[0].id);
+    assert.equal((await prisma.campaign.findUniqueOrThrow({ where: { id: optOut.id } })).status, "PARTIAL");
+    await setOptIn(clients[0].id, true);
+    console.log("PASS consent: immediate mixed audience");
+
+    const optOutScheduled = await ready();
+    const optOutInput = await schedule(optOutScheduled.id);
+    await setOptIn(clients[0].id, false);
+    const scheduledStart = posts.length;
+    assert.equal(await wake(optOutInput), true);
+    assert.equal(posts.length, scheduledStart);
+    await assertOmitted(optOutScheduled.id, "CONSENT_REVOKED");
+    assert.equal((await prisma.campaign.findUniqueOrThrow({ where: { id: optOutScheduled.id } })).status, "FAILED");
+    await setOptIn(clients[0].id, true);
+    console.log("PASS consent: scheduled opt-out");
+
+    const optOutMock = await createManualCampaign(owner, { name: "QA mock opt-out", message: "Hola" }, [clients[0].id]);
+    await markCampaignReady(owner, optOutMock.id);
+    await setOptIn(clients[0].id, false);
+    let mockCalls = 0;
+    const mockResult = await sendCampaign(owner, optOutMock.id, {
+      supportsFreeformCampaigns: true,
+      sendMessage: async () => { mockCalls++; throw new Error("Blocked mock must not be called"); },
+    });
+    assert.equal(mockCalls, 0);
+    assert.deepEqual(mockResult, { total: 1, accepted: 0, failed: 1, pending: 0 });
+    await assertOmitted(optOutMock.id, "CONSENT_REVOKED");
+    await setOptIn(clients[0].id, true);
+    console.log("PASS consent: MOCK opt-out");
+
+    const changedPhone = await ready();
+    const newPhone = `54911${Date.now().toString().slice(-7)}7`;
+    await prisma.client.update({ where: { id: clients[0].id }, data: { phone: newPhone, phoneNormalized: newPhone } });
+    const phoneStart = posts.length;
+    await sendCampaign(owner, changedPhone.id);
+    assert.equal(posts.length, phoneStart);
+    await assertOmitted(changedPhone.id, "PHONE_CHANGED");
+    await prisma.client.update({ where: { id: clients[0].id }, data: { phone: clients[0].phone, phoneNormalized: clients[0].phoneNormalized } });
+    const formatted = await ready();
+    await prisma.client.update({ where: { id: clients[0].id }, data: { phone: `+${clients[0].phone}` } });
+    assert.equal((await sendCampaign(owner, formatted.id)).accepted, 1);
+    await prisma.client.update({ where: { id: clients[0].id }, data: { phone: clients[0].phone } });
+    console.log("PASS consent: phone changed vs formatting only");
+
+    const deletedPhone = `54911${Date.now().toString().slice(-7)}8`;
+    const deletedContact = await prisma.client.create({ data: { workspaceId: workspace.id, name: "QA deleted contact", phone: deletedPhone, phoneNormalized: deletedPhone, optIn: true } });
+    const deletedContactCampaign = await ready("qa_one", undefined, [deletedContact.id]);
+    await prisma.client.delete({ where: { id: deletedContact.id } });
+    const contactStart = posts.length;
+    await sendCampaign(owner, deletedContactCampaign.id);
+    assert.equal(posts.length, contactStart);
+    await assertOmitted(deletedContactCampaign.id, "CONTACT_UNAVAILABLE");
+    console.log("PASS consent: deleted contact");
+
+    const foreignPhone = `54911${Date.now().toString().slice(-7)}9`;
+    const foreignContact = await prisma.client.create({ data: { workspaceId: foreign.id, name: "QA foreign contact", phone: foreignPhone, phoneNormalized: foreignPhone, optIn: true } });
+    const foreignCampaign = await ready();
+    // Defensive regression: a malformed relation must never route outside the workspace.
+    await prisma.campaignRecipient.updateMany({ where: { campaignId: foreignCampaign.id }, data: { clientId: foreignContact.id, phoneSnapshot: foreignPhone } });
+    const foreignStart = posts.length;
+    await sendCampaign(owner, foreignCampaign.id);
+    assert.equal(posts.length, foreignStart);
+    await assertOmitted(foreignCampaign.id, "CONTACT_UNAVAILABLE");
+    console.log("PASS consent: foreign contact relation");
+
+    const duringCampaign = await ready("qa_one", undefined, [clients[0].id, clients[1].id]);
+    let revokedId: string | undefined;
+    onNextPost = async (outbound) => {
+      const otherClient = clients.slice(0, 2).find((client) => `54${client.phone.slice(3)}` !== outbound.to);
+      assert.ok(otherClient);
+      revokedId = otherClient.id;
+      await setOptIn(otherClient.id, false);
+    };
+    const duringStart = posts.length;
+    assert.deepEqual(await sendCampaign(owner, duringCampaign.id), { total: 2, accepted: 1, failed: 1, pending: 0 });
+    assert.equal(posts.length - duringStart, 1);
+    assert.ok(revokedId);
+    await assertOmitted(duringCampaign.id, "CONSENT_REVOKED", revokedId);
+    await setOptIn(revokedId, true);
+    console.log("PASS consent: revoked mid-campaign");
+
+    // Exercise the late-block persistence path after an intent exists but before any POST.
+    const late = await ready();
+    const execution = { workspaceId: workspace.id };
+    assert.equal((await claimCampaignForSending(owner, late.id)).count, 1);
+    const lateRow = (await storedRecipients(late.id))[0];
+    assert.equal((await claimRecipientForSending(execution, late.id, lateRow.id)).count, 1);
+    assert.equal(await getRecipientDispatchBlock(execution, late.id, lateRow.id), null);
+    const intent = await createCampaignOutboundIntent(execution, late.id, lateRow.id, connection.id, "QA local intent");
+    assert.equal(intent.created, true);
+    await setOptIn(clients[0].id, false);
+    const lateBlock = await getRecipientDispatchBlock(execution, late.id, lateRow.id);
+    assert.equal(lateBlock, "CONSENT_REVOKED");
+    await markRecipientNotSent(execution, late.id, lateRow.id, lateBlock, intent.id);
+    assert.deepEqual(await finalizeCampaignSending(execution, late.id), { total: 1, accepted: 0, failed: 1, pending: 0 });
+    const omittedIntent = (await storedRecipients(late.id))[0];
+    assert.equal(omittedIntent.status, "FAILED");
+    assert.equal(omittedIntent.failureCode, "CONSENT_REVOKED");
+    assert.equal(omittedIntent.providerMessageId, null);
+    assert.equal(omittedIntent.whatsAppMessage?.status, "FAILED");
+    assert.equal(omittedIntent.whatsAppMessage?.failureCode, "CONSENT_REVOKED");
+    assert.equal(omittedIntent.whatsAppMessage?.providerMessageId, null);
+    assert.equal(omittedIntent.whatsAppMessage?.sentAt, null);
+    await setOptIn(clients[0].id, true);
+    console.log("PASS consent: revocation after local intent");
+
     const deletedConnectionCampaign = await ready(); const beforeDeleted = posts.length;
     await prisma.whatsAppConnection.delete({ where: { id: connection.id } });
     await sendCampaign(owner, deletedConnectionCampaign.id); assert.equal(posts.length, beforeDeleted);
     assert.equal((await prisma.campaign.findUniqueOrThrow({ where: { id: deletedConnectionCampaign.id } })).status, "FAILED");
     const expectedLabels = "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z AA AB AC AD AE AF AG AH AI AJ AK AL AM AN AO AP AQ AR AS AT AU AV AW AX".split(" ");
     assert.deepEqual(expectedLabels.filter((label) => !passed.has(label)), []);
-    console.log(`A–AX: ${passed.size}/${expectedLabels.length} OK. Additional: early webhook race, interrupted PROCESSING, no-variable payload, opt-in snapshot, PARTIAL, template change, deleted connection.`);
+    console.log(`A–AX: ${passed.size}/${expectedLabels.length} OK. Additional: early webhook race, interrupted PROCESSING, no-variable payload, frozen template content, PARTIAL, template change, deleted connection, 8 consent regressions.`);
   } finally {
     await prisma.whatsAppWebhookEvent.deleteMany({ where: { workspaceId: { in: ids } } });
     await prisma.workspace.deleteMany({ where: { id: { in: ids } } });

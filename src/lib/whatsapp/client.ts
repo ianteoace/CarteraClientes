@@ -146,7 +146,7 @@ export class WhatsAppCloudApiClient {
   }
 
   async retrieveImage(mediaId: string, phoneNumberId: string, expected: { mimeType: string; sha256?: string | null }) {
-    if (!/^\d{1,100}$/.test(mediaId) || !/^\d+$/.test(phoneNumberId) || !isWhatsAppImageMime(expected.mimeType)) {
+    if (!/^\d{1,100}$/.test(mediaId) || phoneNumberId !== this.configuration.phoneNumberId || !isWhatsAppImageMime(expected.mimeType)) {
       throw new WhatsAppMediaError("INVALID_MEDIA");
     }
     const signal = AbortSignal.timeout(25_000);
