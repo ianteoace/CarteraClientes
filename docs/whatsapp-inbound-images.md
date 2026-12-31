@@ -16,6 +16,6 @@ Attachment usa PENDING → PROCESSING → READY/FAILED. Una actualización condi
 
 ## Pruebas
 
-`npm run test:whatsapp-images` usa la DB configurada, crea workspaces de QA aislados y los elimina con sus mensajes, attachments, eventos y Activity. Meta/Blob se inyectan: no envía WhatsApp ni escribe blobs reales. A–AJ cubren parser, media, retries/concurrencia, seguridad, fuentes mixtas y verificaciones estructurales de UI. AK/AL corresponden a `npm run test:inbox-reply` y `npm run test:case-conversation`.
+`npm run test:whatsapp-images` requiere una DB aislada declarada explícitamente según la [guía QA](qa.md), crea workspaces de QA aislados y los elimina con sus mensajes, attachments, eventos y Activity. Meta/Blob se inyectan: no envía WhatsApp ni escribe blobs reales. A–AJ cubren parser, media, retries/concurrencia, seguridad, fuentes mixtas y verificaciones estructurales de UI. AK/AL corresponden a `npm run test:inbox-reply` y `npm run test:case-conversation`.
 
 El smoke manual autenticado verifica el render y el flujo real: enviar **una** imagen pequeña JPEG/PNG desde WhatsApp a la conexión ya configurada, abrir Bandeja y su lightbox; seleccionar TEXT + IMAGE para abrir el formulario de Ticket/Pedido sin necesidad de guardarlo. No enviar imágenes outbound.

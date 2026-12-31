@@ -1,0 +1,80 @@
+name: CRM CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crm-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# These are non-secret, non-production placeholders. No real provider keys are used.
+env:
+  CI: "true"
+  NEXT_TELEMETRY_DISABLED: "1"
+  MESSAGE_PROVIDER: mock
+  DATABASE_URL: postgresql://crm_qa:crm_qa@127.0.0.1:5432/crm_qa?schema=public
+  DATABASE_URL_UNPOOLED: postgresql://crm_qa:crm_qa@127.0.0.1:5432/crm_qa?schema=public
+  CRM_QA_DB_HOST: 127.0.0.1
+  CRM_QA_DB_NAME: crm_qa
+  NEON_AUTH_BASE_URL: https://qa.invalid/auth
+  NEON_AUTH_COOKIE_SECRET: ci-only-fake-cookie-secret-not-for-production
+
+jobs:
+  quality:
+    name: Quality (lint, types, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run test:qa:guard
+      - run: npm run lint
+      - name: Generate Next.js types
+        run: npm exec -- next typegen
+      - run: npm run typecheck
+      - run: npm run build
+
+  integration:
+    name: Integration (disposable PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: crm_qa
+          POSTGRES_PASSWORD: crm_qa
+          POSTGRES_DB: crm_qa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U crm_qa -d crm_qa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run test:qa:guard
+      - run: npm run qa:validate-db
+      - run: npm exec -- prisma migrate deploy
+      - run: npm run test:qa

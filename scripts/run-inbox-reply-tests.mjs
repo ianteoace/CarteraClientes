@@ -2,6 +2,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { build } from "esbuild";
+import { assertQaDatabase, qaChildEnvironment } from "./qa-database-guard.mjs";
+
+assertQaDatabase();
 
 const root = process.cwd();
 const temporary = await mkdtemp(path.join(root, ".tmp-inbox-reply-tests-"));
@@ -22,7 +25,7 @@ try {
     },
   });
   const status = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [output], { cwd: root, env: process.env, stdio: "inherit" });
+    const child = spawn(process.execPath, [output], { cwd: root, env: qaChildEnvironment(), stdio: "inherit" });
     child.on("error", reject);
     child.on("exit", (code) => resolve(code ?? 1));
   });
