@@ -8,6 +8,7 @@ import {
   type AuthorizationContext,
 } from "@/lib/authorization";
 import { prisma } from "@/lib/prisma";
+import { tryNormalizePhone } from "@/lib/phone";
 import { ACTIVITY_ACTION, ACTIVITY_ENTITY } from "@/lib/activity-types";
 import { activityActor, recordActivity } from "@/lib/activity-service";
 
@@ -155,6 +156,79 @@ export async function claimRecipientForSending(context: CampaignExecutionContext
       status: RecipientStatus.PENDING,
     },
     data: { status: RecipientStatus.PROCESSING },
+  });
+}
+
+const dispatchBlockMessages = {
+  CONTACT_UNAVAILABLE: "No enviado: el contacto ya no está disponible en este espacio de trabajo.",
+  CONSENT_REVOKED: "No enviado: el contacto ya no autoriza campañas.",
+  PHONE_CHANGED: "No enviado: el teléfono actual no coincide con el preparado.",
+  RECIPIENT_UNAVAILABLE: "No enviado: el destinatario ya no está disponible para dispatch.",
+} as const;
+
+export type RecipientDispatchBlock = keyof typeof dispatchBlockMessages;
+
+/** The prepared content is immutable; permission and routing must still be valid now. */
+export async function getRecipientDispatchBlock(
+  context: CampaignExecutionContext,
+  campaignId: string,
+  recipientId: string,
+): Promise<RecipientDispatchBlock | null> {
+  const recipient = await prisma.campaignRecipient.findFirst({
+    where: {
+      id: recipientId,
+      campaignId,
+      status: RecipientStatus.PROCESSING,
+      campaign: { workspaceId: context.workspaceId, status: CampaignStatus.SENDING },
+    },
+    select: {
+      phoneSnapshot: true,
+      client: { select: { workspaceId: true, optIn: true, phoneNormalized: true } },
+    },
+  });
+  if (!recipient) return "RECIPIENT_UNAVAILABLE";
+  const client = recipient.client;
+  if (!client || client.workspaceId !== context.workspaceId) return "CONTACT_UNAVAILABLE";
+  if (!client.optIn) return "CONSENT_REVOKED";
+  const phone = tryNormalizePhone(recipient.phoneSnapshot);
+  if (!phone || phone !== client.phoneNormalized) return "PHONE_CHANGED";
+  return null;
+}
+
+/** A local omission is definitive, not an ambiguous provider failure. */
+export async function markRecipientNotSent(
+  context: CampaignExecutionContext,
+  campaignId: string,
+  recipientId: string,
+  failureCode: RecipientDispatchBlock,
+  intentId?: string,
+) {
+  const failedAt = new Date();
+  const errorMessage = dispatchBlockMessages[failureCode];
+  await prisma.$transaction(async (transaction) => {
+    const updated = await transaction.campaignRecipient.updateMany({
+      where: {
+        id: recipientId,
+        campaignId,
+        campaign: { workspaceId: context.workspaceId, status: CampaignStatus.SENDING },
+        status: RecipientStatus.PROCESSING,
+        providerMessageId: null,
+        dispatchAcceptedAt: null,
+      },
+      data: { status: RecipientStatus.FAILED, failureCode, failedAt, errorMessage },
+    });
+    if (updated.count === 1 && intentId) {
+      await transaction.whatsAppMessage.updateMany({
+        where: {
+          id: intentId,
+          workspaceId: context.workspaceId,
+          campaignRecipientId: recipientId,
+          status: "PROCESSING",
+          providerMessageId: null,
+        },
+        data: { status: "FAILED", failureCode, failedAt, failureMessage: errorMessage },
+      });
+    }
   });
 }
 

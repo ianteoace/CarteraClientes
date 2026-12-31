@@ -60,21 +60,23 @@ async function mediaTests() {
     return calls.length === 1 ? Response.json({ id: "3000000000", url: "https://lookaside.fbsbx.com/whatsapp_business/attachments/?temporary=true", mime_type: "image/jpeg", file_size: jpeg.length, sha256: checksum })
       : new Response(jpeg, { headers: { "content-type": "image/jpeg", "content-length": String(jpeg.length) } });
   };
-  const media = await new WhatsAppCloudApiClient(config, fetcher).retrieveImage("3000000000", "1000000001", { mimeType: "image/jpeg", sha256: checksum });
-  assert.equal(calls[0].url, "https://graph.facebook.com/v23.0/3000000000?phone_number_id=1000000001"); pass("G");
+  await assert.rejects(new WhatsAppCloudApiClient(config, fetcher).retrieveImage("3", "1000000001", { mimeType: "image/jpeg" }), /INVALID_MEDIA/);
+  assert.equal(calls.length, 0, "Foreign phone must not reach Meta");
+  const media = await new WhatsAppCloudApiClient(config, fetcher).retrieveImage("3000000000", config.phoneNumberId, { mimeType: "image/jpeg", sha256: checksum });
+  assert.equal(calls[0].url, "https://graph.facebook.com/v23.0/3000000000?phone_number_id=1000000000"); pass("G");
   assert.equal(new Headers(calls[1].init?.headers).get("Authorization"), `Bearer ${config.accessToken}`);
   assert.equal(calls[1].init?.redirect, "error"); assert.deepEqual(media.bytes, jpeg); pass("H");
   assert.ok(!JSON.stringify(media).includes("lookaside") && !JSON.stringify(event.payload).includes("temporary"));
   const retrieveFailure = new WhatsAppCloudApiClient(config, async () => new Response(null, { status: 403 }));
-  await assert.rejects(retrieveFailure.retrieveImage("3", "1", { mimeType: "image/jpeg" }), (error) => error instanceof WhatsAppMediaError && error.reason === "RETRIEVE_FAILED"); pass("M");
+  await assert.rejects(retrieveFailure.retrieveImage("3", config.phoneNumberId, { mimeType: "image/jpeg" }), (error) => error instanceof WhatsAppMediaError && error.reason === "RETRIEVE_FAILED"); pass("M");
   let step = 0;
   const downloadFailure = new WhatsAppCloudApiClient(config, async () => ++step === 1 ? Response.json({ id: "3", url: "https://lookaside.fbsbx.com/media", mime_type: "image/jpeg", file_size: jpeg.length }) : new Response(null, { status: 500 }));
-  await assert.rejects(downloadFailure.retrieveImage("3", "1", { mimeType: "image/jpeg" }), (error) => error instanceof WhatsAppMediaError && error.reason === "DOWNLOAD_FAILED"); pass("N");
+  await assert.rejects(downloadFailure.retrieveImage("3", config.phoneNumberId, { mimeType: "image/jpeg" }), (error) => error instanceof WhatsAppMediaError && error.reason === "DOWNLOAD_FAILED"); pass("N");
   assert.throws(() => verifyWhatsAppImage(jpeg, "image/jpeg", [Buffer.alloc(32).toString("base64")]), /CHECKSUM_MISMATCH/); pass("AH");
   assert.throws(() => verifyWhatsAppImage(Buffer.alloc(MAX_WHATSAPP_IMAGE_BYTES + 1), "image/jpeg", []), /INVALID_SIZE/);
   assert.throws(() => verifyWhatsAppImage(Buffer.from("<svg>"), "image/jpeg", []), /INVALID_MIME/);
   const malicious = new WhatsAppCloudApiClient(config, async () => Response.json({ id: "3", url: "https://example.invalid/steal", mime_type: "image/jpeg", file_size: jpeg.length }));
-  await assert.rejects(malicious.retrieveImage("3", "1", { mimeType: "image/jpeg" }), /INVALID_MEDIA_URL/);
+  await assert.rejects(malicious.retrieveImage("3", config.phoneNumberId, { mimeType: "image/jpeg" }), /INVALID_MEDIA_URL/);
   const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]); assert.ok(verifyWhatsAppImage(png, "image/png", []));
 }
 

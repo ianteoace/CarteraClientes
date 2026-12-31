@@ -15,8 +15,8 @@ export async function findEmailClientId(transaction: Prisma.TransactionClient, w
 export async function persistInboundEmail(transaction: Prisma.TransactionClient, connection: { id: string; workspaceId: string }, email: InboundEmail) {
   // Serialize thread resolution for this connection. Also covers concurrent/replayed deliveries.
   await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`email:${connection.id}`}, 0))`;
-  const active = await transaction.emailConnection.findFirst({ where: { id: connection.id, workspaceId: connection.workspaceId, status: "ACTIVE" }, select: { id: true } });
-  if (!active) return null;
+  const active = await transaction.emailConnection.findFirst({ where: { id: connection.id, workspaceId: connection.workspaceId, status: "ACTIVE" }, select: { id: true, address: true } });
+  if (!active || !email.toAddresses.includes(active.address)) return null;
   const repeated = await transaction.emailMessage.findFirst({ where: { emailConnectionId: connection.id,
     OR: [{ providerMessageId: email.providerMessageId }, ...(email.internetMessageId ? [{ internetMessageId: email.internetMessageId }] : [])],
   }, select: { id: true, conversationId: true } });

@@ -4,7 +4,7 @@ La respuesta de texto libre requiere el módulo Bandeja, los permisos `INBOX_VIE
 
 Flujo: `Conversation.externalParticipantId` (identidad Meta) → `formatPhoneForWhatsApp(..., "meta-explicit")` → `WhatsAppMessage` local `PROCESSING` → `MetaWhatsAppProvider.sendTextMessage()` → wamid / `ACCEPTED` → webhooks `SENT`, `DELIVERED`, `READ`. La normalización de `Client.phone` no interviene.
 
-Por ahora las credenciales Meta son globales y sirven **solo** si `WHATSAPP_PHONE_NUMBER_ID` y `WHATSAPP_WABA_ID` coinciden exactamente con la `WhatsAppConnection` de la conversación. No hay fallback a otra conexión. Embedded Signup deberá resolver credenciales por conexión y cartera en el futuro.
+Las credenciales se resuelven por conexión activa y cartera. El modo multiempresa usa `CRM_WHATSAPP_CONNECTIONS_JSON` y no tiene fallback a credenciales globales; el modo legado exige coincidencia exacta de teléfono y WABA. Ver [operación multiempresa](multiempresa.md). Embedded Signup autoservicio sigue pendiente.
 
 El UUID `clientRequestId` es único por cartera y evita reenvíos por doble submit. Un rechazo HTTP definitivo queda `FAILED`; timeout o desconexión ambigua queda `UNKNOWN`. No hay reintentos automáticos, porque Meta podría haber aceptado la solicitud. El mensaje local persiste incluso si falla. No se mantiene una transacción abierta durante la llamada externa.
 
