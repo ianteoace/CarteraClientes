@@ -1,3 +1,4 @@
+import type { WhatsAppWebhookScope } from "@/lib/whatsapp/connection-config";
 import { Prisma, RecipientStatus } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { attachmentStoragePath } from "@/lib/whatsapp/image-media";
@@ -288,14 +289,18 @@ async function processStatus(
 export async function persistWhatsAppWebhookEvent(
   event: ParsedWhatsAppEvent,
   receivedAt: Date,
+  scope?: WhatsAppWebhookScope,
 ): Promise<WhatsAppWebhookProcessResult> {
   return prisma.$transaction(async (transaction) => {
-    const connection = event.phoneNumberId
-      ? await transaction.whatsAppConnection.findUnique({
-          where: { phoneNumberId: event.phoneNumberId },
+    if (scope && (event.phoneNumberId !== scope.phoneNumberId || event.wabaId !== scope.wabaId)) throw new Error("Webhook outside connection");
+    const connection = event.phoneNumberId && event.wabaId
+      ? await transaction.whatsAppConnection.findFirst({
+          where: { phoneNumberId: event.phoneNumberId, wabaId: event.wabaId, status: "ACTIVE",
+            ...(scope ? { id: scope.connectionId, workspaceId: scope.workspaceId } : {}) },
           select: { id: true, workspaceId: true },
         })
       : null;
+    if (scope && !connection) throw new Error("Webhook connection unavailable");
 
     const inserted = await transaction.whatsAppWebhookEvent.createMany({
       data: [{

@@ -8,8 +8,8 @@ Ambos modos usan `CampaignSendService` y el mismo Workflow programado.
 
 El catálogo se consulta solamente desde el servidor contra la WABA de una
 `WhatsAppConnection` activa del Workspace. Sus Phone Number ID y WABA ID deben
-coincidir con las credenciales Meta disponibles; nunca se toma otra conexión
-como fallback. Consultar el catálogo no envía mensajes.
+coincidir con las credenciales Meta de esa conexión; nunca se toma otra conexión
+como fallback. Ver [modo multiempresa](multiempresa.md). Consultar el catálogo no envía mensajes.
 
 Se admiten plantillas APPROVED de Marketing/Utility con BODY de texto y variables
 posicionales consecutivas, HEADER TEXT y FOOTER estáticos, y botones estáticos

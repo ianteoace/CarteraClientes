@@ -11,6 +11,7 @@ const runners = [
   "run-whatsapp-image-tests.mjs",
   "run-meta-campaign-tests.mjs",
   "run-email-inbox-tests.mjs",
+  "run-multiempresa-tests.mjs",
 ];
 const failures = [];
 for (const runner of runners) {

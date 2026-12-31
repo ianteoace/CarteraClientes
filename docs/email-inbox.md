@@ -28,10 +28,11 @@ El registro es idempotente y rechaza una dirección que pertenezca a otro Worksp
 No habilita todas las direcciones del catch-all. Un destinatario desconocido se
 audita como no manejado, sin fallback a ninguna cartera.
 
-Las credenciales inbound son configuración técnica servidor para esta fase.
-Una futura fase SaaS deberá resolver credenciales por Workspace; las conexiones
-actuales no contienen secretos. El estado ACTIVE indica una conexión registrada,
-no una prueba de entrega ni de validez de credenciales.
+La configuración anterior corresponde al modo legado. Para operación con varias
+empresas, usar credenciales y endpoint específicos por conexión mediante
+`CRM_EMAIL_CONNECTIONS_JSON`; ver [operación multiempresa](multiempresa.md).
+El estado ACTIVE indica una conexión registrada, no una prueba de entrega ni de
+validez de credenciales. Las conexiones no contienen secretos.
 
 ## Persistencia, seguridad y lectura
 

@@ -39,11 +39,13 @@ test("requires explicit opt-in for remote and never permits remote in CI", () =>
   assert.throws(() => assertQaDatabase({ ...remote, CRM_QA_ALLOW_REMOTE: "1", GITHUB_ACTIONS: "true" }));
 });
 test("removes live provider secrets from test child", () => {
-  const env = { ...local, MESSAGE_PROVIDER: "meta", WHATSAPP_ACCESS_TOKEN: "secret", RESEND_API_KEY: "secret", VERCEL_OIDC_TOKEN: "secret" };
+  const env = { ...local, MESSAGE_PROVIDER: "meta", WHATSAPP_ACCESS_TOKEN: "secret", RESEND_API_KEY: "secret", CRM_WHATSAPP_CONNECTIONS_JSON: "secret registry", CRM_EMAIL_CONNECTIONS_JSON: "secret registry", VERCEL_OIDC_TOKEN: "secret" };
   const child = qaChildEnvironment(env);
   assert.equal(child.MESSAGE_PROVIDER, "mock");
   assert.equal(child.WHATSAPP_ACCESS_TOKEN, undefined);
   assert.equal(child.RESEND_API_KEY, undefined);
+  assert.equal(child.CRM_WHATSAPP_CONNECTIONS_JSON, undefined);
+  assert.equal(child.CRM_EMAIL_CONNECTIONS_JSON, undefined);
   assert.equal(child.VERCEL_OIDC_TOKEN, undefined);
   assert.equal(child.DATABASE_URL, local.DATABASE_URL);
   assert.equal(env.MESSAGE_PROVIDER, "meta");

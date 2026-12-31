@@ -19,6 +19,7 @@
     "prisma:migrate": "prisma migrate dev",
     "test:inbox": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/run-conversation-inbox-tests.mjs",
     "test:qa:guard": "node --test tests/qa-database-guard.test.mjs",
+    "test:multiempresa": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/run-multiempresa-tests.mjs",
     "test:qa": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/run-qa-suite.mjs",
     "qa:validate-db": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/check-qa-database.mjs"
   },

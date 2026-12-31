@@ -6,8 +6,9 @@ import { type AuthorizationContext } from "@/lib/authorization";
 import { getConversationScopeFilter, requireInboxAccess } from "@/lib/conversation-repository";
 import { MetaWhatsAppProvider } from "@/lib/messaging/meta-whatsapp-provider";
 import { prisma } from "@/lib/prisma";
-import { WhatsAppApiError } from "@/lib/whatsapp/client";
-import { getWhatsAppConfiguration, WhatsAppConfigurationError } from "@/lib/whatsapp/config";
+import { WhatsAppApiError, WhatsAppCloudApiClient } from "@/lib/whatsapp/client";
+import type { WhatsAppConfiguration } from "@/lib/whatsapp/config";
+import { resolveWhatsAppConnection } from "@/lib/whatsapp/connection-config";
 import { formatPhoneForWhatsApp } from "@/lib/whatsapp/phone";
 import { getWhatsAppServiceWindow, InboxReplyValidationError, normalizeInboxReplyBody } from "@/lib/whatsapp/service-window";
 
@@ -39,7 +40,7 @@ export async function sendConversationReply(
     select: {
       id: true, workspaceId: true, status: true, channel: true, lastInboundAt: true, clientId: true,
       externalParticipantId: true,
-      whatsappConnection: { select: { id: true, workspaceId: true, phoneNumberId: true, wabaId: true } },
+      whatsappConnection: { select: { id: true, workspaceId: true, phoneNumberId: true, wabaId: true, status: true } },
     },
   });
   if (!conversation) throw new InboxReplyError("La conversación no está disponible.");
@@ -68,15 +69,9 @@ export async function sendConversationReply(
   try { formatPhoneForWhatsApp(conversation.externalParticipantId, "conversation"); }
   catch { throw new InboxReplyError("El destinatario de WhatsApp no es válido."); }
 
-  let configuration: ReturnType<typeof getWhatsAppConfiguration>;
-  try { configuration = getWhatsAppConfiguration(); }
-  catch (error) {
-    if (error instanceof WhatsAppConfigurationError) throw new InboxReplyError(UNCONFIGURED);
-    throw error;
-  }
-  if (configuration.phoneNumberId !== connection.phoneNumberId || configuration.wabaId !== connection.wabaId) {
-    throw new InboxReplyError(UNCONFIGURED);
-  }
+  let configuration: WhatsAppConfiguration;
+  try { configuration = resolveWhatsAppConnection(connection); }
+  catch { throw new InboxReplyError(UNCONFIGURED); }
 
   const inserted = await prisma.$transaction(async (transaction) => {
     const result = await transaction.whatsAppMessage.createMany({
@@ -119,7 +114,7 @@ export async function sendConversationReply(
 
   // No hay transacción abierta durante el request externo.
   try {
-    const sender = options.sender ?? new MetaWhatsAppProvider();
+    const sender = options.sender ?? new MetaWhatsAppProvider(new WhatsAppCloudApiClient(configuration));
     const result = await sender.sendTextMessage({
       phone: conversation.externalParticipantId, recipientFormat: "conversation", text: body, clientRequestId: input.clientRequestId,
       signal: AbortSignal.timeout(15_000),

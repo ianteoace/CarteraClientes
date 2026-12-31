@@ -1,5 +1,7 @@
 import "server-only";
 
+import { ConnectionRegistryError, registryEnabled, WHATSAPP_REGISTRY } from "@/lib/connection-registry";
+
 const REQUIRED_VARIABLES = [
   "WHATSAPP_ACCESS_TOKEN",
   "WHATSAPP_PHONE_NUMBER_ID",
@@ -44,6 +46,8 @@ export function getWhatsAppConfigurationStatus(environment: NodeJS.ProcessEnv = 
 }
 
 export function getWhatsAppConfiguration(environment: NodeJS.ProcessEnv = process.env): WhatsAppConfiguration {
+  // Unscoped clients may never fall back to a legacy token in multiempresa mode.
+  if (registryEnabled(WHATSAPP_REGISTRY, environment)) throw new ConnectionRegistryError();
   const status = getWhatsAppConfigurationStatus(environment);
   const missingVariables = REQUIRED_VARIABLES.filter((variable) => !status[variable]);
   const apiVersion = environment.WHATSAPP_API_VERSION?.trim() ?? "";

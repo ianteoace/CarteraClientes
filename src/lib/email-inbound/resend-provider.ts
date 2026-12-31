@@ -1,6 +1,7 @@
 import "server-only";
 
 import { Webhook } from "svix";
+import { EMAIL_REGISTRY, registryEnabled } from "@/lib/connection-registry";
 import { emailMessageIds, mailboxAddresses, parseMailbox, readLimitedBody } from "@/lib/email-inbound/content";
 import {
   EmailInboundConfigurationError, EmailInboundPayloadError, EmailInboundProviderError,
@@ -41,6 +42,7 @@ export class ResendEmailInboundProvider implements EmailInboundProvider {
   constructor(private readonly environment: NodeJS.ProcessEnv = process.env, private readonly request: typeof fetch = fetch) {}
 
   verifyWebhook(rawBody: string, headers: Headers): EmailInboundEvent {
+    if (registryEnabled(EMAIL_REGISTRY, this.environment)) throw new EmailInboundConfigurationError("Se requiere una conexión de email.");
     const secret = this.environment.RESEND_INBOUND_WEBHOOK_SECRET?.trim();
     if (!secret) throw new EmailInboundConfigurationError("Falta configurar el webhook de email.");
     try {
@@ -67,11 +69,12 @@ export class ResendEmailInboundProvider implements EmailInboundProvider {
   }
 
   async retrieveEmail(providerMessageId: string): Promise<InboundEmail> {
+    if (registryEnabled(EMAIL_REGISTRY, this.environment)) throw new EmailInboundConfigurationError("Se requiere una conexión de email.");
     const key = this.environment.RESEND_INBOUND_API_KEY?.trim();
     if (!key) throw new EmailInboundConfigurationError("Falta configurar la lectura de emails en Resend.");
     try {
       const response = await this.request(`https://api.resend.com/emails/receiving/${encodeURIComponent(providerMessageId)}?html_format=cid`, {
-        method: "GET", headers: { Authorization: `Bearer ${key}` },
+        method: "GET", headers: { Authorization: `Bearer ${key}` }, redirect: "error",
         signal: AbortSignal.timeout(15000), cache: "no-store",
       });
       if (!response.ok) throw new EmailInboundProviderError();

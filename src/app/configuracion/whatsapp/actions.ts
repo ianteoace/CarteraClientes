@@ -3,13 +3,13 @@
 import { WorkspacePermission } from "@prisma/client";
 import { AuthorizationError, getAuthorizationContext, requirePermission } from "@/lib/authorization";
 import {
-  sendTemplateMessage,
-  sendTextMessage,
+  WhatsAppCloudApiClient,
   WhatsAppApiError,
   WhatsAppInputError,
 } from "@/lib/whatsapp/client";
 import { PhoneNormalizationError } from "@/lib/phone";
 import { WhatsAppConfigurationError } from "@/lib/whatsapp/config";
+import { getConfiguredWhatsAppConnections } from "@/lib/whatsapp/connection-config";
 
 export type WhatsAppTestResult =
   | { success: true; messageId: string; to: string }
@@ -21,8 +21,11 @@ export type WhatsAppTestResult =
     };
 
 export async function sendWhatsAppTestAction(formData: FormData): Promise<WhatsAppTestResult> {
+  let workspaceId: string;
   try {
-    requirePermission(await getAuthorizationContext(), WorkspacePermission.WORKSPACE_SETTINGS_EDIT);
+    const context = await getAuthorizationContext();
+    requirePermission(context, WorkspacePermission.WORKSPACE_SETTINGS_EDIT);
+    workspaceId = context.workspaceId;
   } catch (error) {
     return { success: false, error: error instanceof AuthorizationError ? error.message : "No tenés acceso a esta cartera." };
   }
@@ -34,24 +37,28 @@ export async function sendWhatsAppTestAction(formData: FormData): Promise<WhatsA
   }
 
   try {
+    const configured = await getConfiguredWhatsAppConnections(workspaceId);
+    // The old form has no connection selector. Do not guess when more than one is configured.
+    if (configured.length !== 1) return { success: false, error: "Debe haber exactamente una conexión WhatsApp configurada en esta cartera." };
+    const client = new WhatsAppCloudApiClient(configured[0].configuration);
     const result =
       type === "text"
-        ? await sendTextMessage({
+        ? await client.sendTextMessage({
             to,
             text: String(formData.get("text") ?? ""),
           })
-        : await sendTemplateMessage({
+        : await client.sendTemplateMessage({
             to,
             templateName: String(formData.get("templateName") ?? ""),
             languageCode: String(formData.get("languageCode") ?? ""),
           });
 
-    return { success: true, ...result };
+    return { success: true, messageId: result.messageId, to: result.to };
   } catch (error) {
     if (error instanceof WhatsAppApiError) {
       return {
         success: false,
-        error: error.message,
+        error: "Meta rechazó la solicitud.",
         httpStatus: error.httpStatus,
         metaCode: error.metaCode,
       };
